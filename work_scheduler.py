@@ -58,42 +58,6 @@ class WorkScheduler:
         return total_minutes // self.num_workers
     
     def _generate_shifts_for_worker(self, target_minutes: int) -> List[int]:
-        # Жёсткая пост-обработка: объединяем и увеличиваем короткие смены
-        i = 0
-        while i < len(shifts):
-            if shifts[i] < self.min_shift_duration:
-                # Если не первая смена, объединяем с предыдущей
-                if i > 0:
-                    shifts[i-1] += shifts[i]
-                    del shifts[i]
-                    i -= 1
-                # Если первая смена, объединяем с последующей
-                elif len(shifts) > 1:
-                    shifts[1] += shifts[0]
-                    del shifts[0]
-                    i = 0
-                else:
-                    # Если одна смена, просто увеличиваем до минимума
-                    shifts[i] = self.min_shift_duration
-            else:
-                i += 1
-        # После объединения: если осталась смена меньше минимума, увеличиваем до минимума за счёт уменьшения следующей
-        for i in range(len(shifts)):
-            if shifts[i] < self.min_shift_duration:
-                diff = self.min_shift_duration - shifts[i]
-                shifts[i] = self.min_shift_duration
-                if i+1 < len(shifts) and shifts[i+1] - diff >= self.min_shift_duration:
-                    shifts[i+1] -= diff
-        # Ограничиваем максимальную длину смены
-        for i in range(len(shifts)):
-            if shifts[i] > self.max_shift_duration:
-                shifts[i] = self.max_shift_duration
-        # Финальная гарантия: если первая смена меньше минимума, увеличиваем её до минимума
-        if shifts and shifts[0] < self.min_shift_duration:
-            diff = self.min_shift_duration - shifts[0]
-            shifts[0] = self.min_shift_duration
-            if len(shifts) > 1 and shifts[1] - diff >= self.min_shift_duration:
-                shifts[1] -= diff
         """
         Генерирует список смен для одного работника.
         
@@ -106,7 +70,6 @@ class WorkScheduler:
         shifts = []
         remaining_minutes = target_minutes
 
-
         while remaining_minutes > 0:
             min_shift = self.min_shift_duration
             max_shift = min(self.max_shift_duration, remaining_minutes)
@@ -118,6 +81,7 @@ class WorkScheduler:
                 else:
                     shifts.append(remaining_minutes)
                 break
+
             # Корректируем максимум, чтобы остаток после вычитания смены был либо 0, либо >= min_shift_duration
             if remaining_minutes - min_shift < min_shift and remaining_minutes != min_shift:
                 shift_duration = remaining_minutes
@@ -126,7 +90,46 @@ class WorkScheduler:
             shifts.append(shift_duration)
             remaining_minutes -= shift_duration
 
-        # Пост-обработка: объединяем короткие смены
+        # Пост-обработка: рекурсивно объединяем короткие смены и ограничиваем максимум
+        while True:
+            found_short = False
+            i = 0
+            while i < len(shifts):
+                if shifts[i] < self.min_shift_duration:
+                    found_short = True
+                    if i > 0:
+                        shifts[i-1] += shifts[i]
+                        del shifts[i]
+                        i -= 1
+                    elif len(shifts) > 1:
+                        shifts[1] += shifts[0]
+                        del shifts[0]
+                        i = 0
+                    else:
+                        shifts[i] = self.min_shift_duration
+                else:
+                    i += 1
+            # Ограничиваем максимальную длину смены после объединения
+            for j in range(len(shifts)):
+                if shifts[j] > self.max_shift_duration:
+                    shifts[j] = self.max_shift_duration
+            if not found_short:
+                break
+
+        # Финальная корректировка: увеличиваем короткие смены до минимума за счёт уменьшения соседних
+        for i in range(len(shifts)):
+            if shifts[i] < self.min_shift_duration:
+                diff = self.min_shift_duration - shifts[i]
+                shifts[i] = self.min_shift_duration
+                # Уменьшаем следующую смену, если возможно
+                if i + 1 < len(shifts) and shifts[i + 1] - diff >= self.min_shift_duration:
+                    shifts[i + 1] -= diff
+                # Иначе уменьшаем предыдущую
+                elif i > 0 and shifts[i - 1] - diff >= self.min_shift_duration:
+                    shifts[i - 1] -= diff
+                # Если не удалось, оставляем как есть (редкий случай)
+
+        # Последний проход: объединяем оставшиеся короткие смены
         i = 0
         while i < len(shifts):
             if shifts[i] < self.min_shift_duration:
@@ -142,43 +145,12 @@ class WorkScheduler:
                     shifts[i] = self.min_shift_duration
             else:
                 i += 1
+
         # Ограничиваем максимальную длину смены
         for i in range(len(shifts)):
             if shifts[i] > self.max_shift_duration:
                 shifts[i] = self.max_shift_duration
 
-        # Жёсткая пост-обработка: объединяем короткие смены с соседними
-        while True:
-            found_short = False
-            i = 0
-            while i < len(shifts):
-                if shifts[i] < self.min_shift_duration:
-                    found_short = True
-                    # Если не первая смена, объединяем с предыдущей
-                    if i > 0:
-                        shifts[i-1] += shifts[i]
-                        del shifts[i]
-                        i -= 1
-                    # Если первая смена, объединяем с последующей
-                    elif len(shifts) > 1:
-                        shifts[1] += shifts[0]
-                        del shifts[0]
-                        i = 0
-                    else:
-                        # Если одна смена, просто увеличиваем до минимума
-                        shifts[i] = self.min_shift_duration
-                else:
-                    i += 1
-            if not found_short:
-                break
-        # Если осталась одна смена и она меньше минимума, увеличиваем до минимума
-        if len(shifts) == 1 and shifts[0] < self.min_shift_duration:
-            shifts[0] = self.min_shift_duration
-        # Ограничиваем максимальную длину смены
-        for i in range(len(shifts)):
-            if shifts[i] > self.max_shift_duration:
-                shifts[i] = self.max_shift_duration
-        
         return shifts
     
     def _distribute_shifts_across_time(self, all_shifts: Dict[int, List[int]], 
@@ -255,7 +227,7 @@ class WorkScheduler:
         
         return schedule
     
-    def generate_schedule(self, days: int = 1) -> Dict:
+    def generate_schedule(self, days: int):
         """
         Генерирует расписание работы на указанное количество дней с равномерным распределением.
         
@@ -383,6 +355,70 @@ class WorkScheduler:
                         current_worker = random.choice(candidates)
                     else:
                         current_worker = (current_worker + 1) % self.num_workers
+        
+        # Пост-обработка: объединяем короткие последовательности работников
+        schedule = self._merge_short_worker_sequences(schedule)
+        
+        return schedule
+    
+    def _merge_short_worker_sequences(self, schedule: List[int]) -> List[int]:
+        """
+        Объединяет короткие последовательности одного работника с соседними.
+        
+        Args:
+            schedule: Список worker_id для каждой минуты
+        
+        Returns:
+            Обновленный список без коротких последовательностей
+        """
+        if not schedule:
+            return schedule
+        
+        # Найдем все последовательности работников и их длины
+        sequences = []
+        current_worker = schedule[0]
+        start_pos = 0
+        
+        for i in range(1, len(schedule)):
+            if schedule[i] != current_worker:
+                sequences.append((current_worker, start_pos, i - start_pos))
+                current_worker = schedule[i]
+                start_pos = i
+        
+        # Добавляем последнюю последовательность
+        sequences.append((current_worker, start_pos, len(schedule) - start_pos))
+        
+        # Объединяем короткие последовательности
+        i = 0
+        while i < len(sequences):
+            worker, start, length = sequences[i]
+            if length < self.min_shift_duration:
+                # Пытаемся объединить с предыдущей последовательностью
+                if i > 0:
+                    prev_worker, prev_start, prev_length = sequences[i-1]
+                    # Обновляем расписание: заменяем короткую последовательность на предыдущего работника
+                    for j in range(start, start + length):
+                        schedule[j] = prev_worker
+                    # Обновляем предыдущую последовательность
+                    sequences[i-1] = (prev_worker, prev_start, prev_length + length)
+                    # Удаляем текущую последовательность
+                    del sequences[i]
+                    i -= 1
+                # Если предыдущей нет, объединяем со следующей
+                elif i < len(sequences) - 1:
+                    next_worker, next_start, next_length = sequences[i+1]
+                    # Обновляем расписание: заменяем короткую последовательность на следующего работника
+                    for j in range(start, start + length):
+                        schedule[j] = next_worker
+                    # Обновляем следующую последовательность
+                    sequences[i+1] = (next_worker, start, length + next_length)
+                    # Удаляем текущую последовательность
+                    del sequences[i]
+                    continue
+                else:
+                    # Единственная последовательность - оставляем как есть
+                    pass
+            i += 1
         
         return schedule
     
